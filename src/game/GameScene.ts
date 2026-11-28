@@ -11,6 +11,7 @@ export class GameScene extends Phaser.Scene {
   private pauseKeys!: Phaser.Input.Keyboard.Key[];
   private pauseButton!: Phaser.GameObjects.Container;
   private pauseOverlay: Phaser.GameObjects.Container | null = null;
+  private startOverlay!: Phaser.GameObjects.Container;
   private phaseText!: Phaser.GameObjects.Text;
   private phaseTimerText!: Phaser.GameObjects.Text;
   private phaseDetailsText!: Phaser.GameObjects.Text;
@@ -18,10 +19,14 @@ export class GameScene extends Phaser.Scene {
   private heatText!: Phaser.GameObjects.Text;
   private heatBar!: Phaser.GameObjects.Rectangle;
   private resultText!: Phaser.GameObjects.Text;
+  private resultDetailsText!: Phaser.GameObjects.Text;
+  private heatWarningTween: Phaser.Tweens.Tween | null = null;
+  private lowHeatWarning = false;
   private heat: number = GAME_SETTINGS.heatMax;
   private collected = 0;
   private phaseTwo = false;
   private paused = false;
+  private started = false;
   private gameOver = false;
 
   constructor() {
@@ -38,7 +43,10 @@ export class GameScene extends Phaser.Scene {
     this.collected = 0;
     this.phaseTwo = false;
     this.paused = false;
+    this.started = false;
     this.gameOver = false;
+    this.lowHeatWarning = false;
+    this.heatWarningTween = null;
     this.ingredients = [];
 
     this.pauseButton = this.add
@@ -115,12 +123,19 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0, 0.5);
     this.resultText = this.add.text(width / 2, height / 2, '', {
       fontFamily: 'system-ui, sans-serif',
-      fontSize: '34px',
+      fontSize: '38px',
       color: '#ffffff',
+      align: 'center',
+    }).setOrigin(0.5);
+    this.resultDetailsText = this.add.text(width / 2, height / 2 + 50, '', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '20px',
+      color: '#e2e8f0',
       align: 'center',
     }).setOrigin(0.5);
 
     this.updateHud();
+    this.showStartScreen();
 
     if (!this.input.keyboard) {
       throw new Error('Keyboard input is unavailable.');
@@ -140,7 +155,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
-    if (this.gameOver) return;
+    if (this.gameOver || !this.started) return;
 
     if (this.pauseKeys.some((key) => Phaser.Input.Keyboard.JustDown(key))) {
       this.togglePause();
@@ -326,28 +341,114 @@ export class GameScene extends Phaser.Scene {
         : `Скорость: ${GAME_SETTINGS.playerSpeed} · котёл теряет ${GAME_SETTINGS.phaseOneHeatDrainPerSecond}% тепла/с`,
     );
     this.progressText.setText(
-      `Ингредиенты: ${this.collected} / ${GAME_SETTINGS.ingredientsNeeded}`,
+      `★ Ингредиенты: ${this.collected} / ${GAME_SETTINGS.ingredientsNeeded}`,
     );
-    this.heatText.setText(`Тепло котла: ${Math.ceil(this.heat)}%`);
+    this.heatText.setText(`♨ Тепло котла: ${Math.ceil(this.heat)}%`);
     this.heatBar.width = GAME_SETTINGS.heatBarWidth * (this.heat / GAME_SETTINGS.heatMax);
     this.heatBar.fillColor = this.heat < 30 ? 0xef4444 : 0xf97316;
+
+    const shouldWarn = this.heat <= 30;
+    if (shouldWarn && !this.lowHeatWarning) {
+      this.lowHeatWarning = true;
+      this.heatWarningTween = this.tweens.add({
+        targets: this.heatBar,
+        alpha: 0.45,
+        duration: 350,
+        yoyo: true,
+        repeat: -1,
+      });
+    } else if (!shouldWarn && this.lowHeatWarning) {
+      this.heatWarningTween?.stop();
+      this.heatWarningTween = null;
+      this.heatBar.setAlpha(1);
+      this.lowHeatWarning = false;
+    }
+  }
+
+  private showStartScreen(): void {
+    const { width, height } = this.scale;
+    this.startOverlay = this.add.container(0, 0).setDepth(20);
+    this.startOverlay.add(
+      this.add.rectangle(width / 2, height / 2, width, height, 0x020617, 0.88)
+        .setInteractive(),
+    );
+    this.startOverlay.add([
+      this.add.text(width / 2, height / 2 - 112, 'Ведьма и остывающий котёл', {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '36px',
+        color: '#ffffff',
+        fontStyle: 'bold',
+        align: 'center',
+      }).setOrigin(0.5),
+      this.add.text(
+        width / 2,
+        height / 2 - 42,
+        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nСтрелки / WASD — движение · P / Esc — пауза`,
+        {
+          fontFamily: 'system-ui, sans-serif',
+          fontSize: '20px',
+          color: '#e2e8f0',
+          align: 'center',
+          lineSpacing: 8,
+        },
+      ).setOrigin(0.5),
+    ]);
+
+    const button = this.add
+      .container(width / 2, height / 2 + 68)
+      .setSize(280, 76)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', () => {
+        this.started = true;
+        this.startOverlay.destroy(true);
+      });
+    const buttonBackground = this.add.rectangle(0, 0, 280, 76, 0x16a34a)
+      .setStrokeStyle(3, 0xbbf7d0);
+    button.add([
+      buttonBackground,
+      this.add.text(0, 0, 'НАЧАТЬ ИГРУ', {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '26px',
+        color: '#ffffff',
+        fontStyle: 'bold',
+      }).setOrigin(0.5),
+    ]);
+    button.on('pointerover', () => buttonBackground.setFillStyle(0x15803d));
+    button.on('pointerout', () => buttonBackground.setFillStyle(0x16a34a));
+    this.startOverlay.add(button);
   }
 
   private endGame(won: boolean): void {
     this.gameOver = true;
+    this.heatWarningTween?.stop();
+    this.heatWarningTween = null;
+    this.heatBar.setAlpha(1);
     this.resultText.setText(won ? 'Зелье готово!' : 'Котёл остыл!');
     this.resultText.setColor(won ? '#22c55e' : '#ef4444');
+    this.resultDetailsText.setText(
+      won
+        ? `Вы собрали ${GAME_SETTINGS.ingredientsNeeded} ингредиентов и приготовили зелье.`
+        : 'Поражение: тепло котла закончилось раньше, чем вы собрали ингредиенты.',
+    );
 
-    this.add
-      .text(this.scale.width / 2, this.scale.height / 2 + 54, 'RESTART', {
-        fontFamily: 'system-ui, sans-serif',
-        fontSize: '22px',
-        color: '#ffffff',
-        backgroundColor: '#475569',
-        padding: { x: 18, y: 10 },
-      })
-      .setOrigin(0.5)
+    const button = this.add
+      .container(this.scale.width / 2, this.scale.height / 2 + 120)
+      .setDepth(5)
+      .setSize(280, 72)
       .setInteractive({ useHandCursor: true })
       .on('pointerdown', () => this.scene.restart());
+    const buttonBackground = this.add.rectangle(0, 0, 280, 72, 0x7c3aed)
+      .setStrokeStyle(3, 0xddd6fe);
+    button.add([
+      buttonBackground,
+      this.add.text(0, 0, 'ИГРАТЬ СНОВА', {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '24px',
+        color: '#ffffff',
+        fontStyle: 'bold',
+      }).setOrigin(0.5),
+    ]);
+    button.on('pointerover', () => buttonBackground.setFillStyle(0x6d28d9));
+    button.on('pointerout', () => buttonBackground.setFillStyle(0x7c3aed));
   }
 }
