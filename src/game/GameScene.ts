@@ -25,6 +25,8 @@ export class GameScene extends Phaser.Scene {
   private heat: number = GAME_SETTINGS.heatMax;
   private collected = 0;
   private phaseTwo = false;
+  private hazards: Phaser.GameObjects.Arc[] = [];
+  private hitCooldown = 0;
   private elapsed = 0;
   private spawnElapsed = 0;
   private phaseThree = false;
@@ -46,6 +48,8 @@ export class GameScene extends Phaser.Scene {
     this.collected = 0;
     this.phaseTwo = false;
     this.phaseThree = false;
+    this.hazards = [];
+    this.hitCooldown = 0;
     this.elapsed = 0;
     this.spawnElapsed = 0;
     this.pauseOverlay = null;
@@ -172,6 +176,18 @@ export class GameScene extends Phaser.Scene {
     const seconds = Math.min(delta, 100) / 1000;
     this.elapsed += seconds;
     this.spawnElapsed += seconds;
+    this.hitCooldown = Math.max(0, this.hitCooldown - seconds);
+    this.hazards.forEach((hazard, index) => {
+      hazard.x = 280 + index * 190 + Math.sin(this.elapsed * 0.7 + index) * 90;
+      hazard.y = 255 + Math.cos(this.elapsed * 0.9 + index) * 65;
+      if (this.hitCooldown === 0 && Phaser.Math.Distance.Between(this.player.x, this.player.y, hazard.x, hazard.y) < 40) {
+        this.heat = Math.max(0, this.heat - GAME_SETTINGS.hazardHeatLoss);
+        this.hitCooldown = GAME_SETTINGS.hitCooldownSeconds;
+        this.player.setTint(0xff7777);
+        this.tweens.add({ targets: this.player, alpha: 0.45, duration: 150, yoyo: true, repeat: 2,
+          onComplete: () => { this.player.clearTint(); this.player.setAlpha(1); } });
+      }
+    });
 
     let dx = 0;
     let dy = 0;
@@ -235,7 +251,8 @@ export class GameScene extends Phaser.Scene {
         this.add.rectangle(0, 0, 220, 56, 0x7c3aed),
         this.add.text(0, 0, 'Продолжить', {
           fontFamily: 'system-ui, sans-serif',
-          fontSize: '20px',
+          fontSize: '18px',
+          wordWrap: { width: 820 },
           color: '#ffffff',
         }).setOrigin(0.5),
       ]);
@@ -263,7 +280,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 8,
         fontStyle: 'bold',
       }).setOrigin(0.5),
-      this.add.text(0, 34, this.phaseThree ? 'Последний сбор: берегите тепло' : 'Возвращайтесь к котлу за теплом', {
+      this.add.text(0, 34, this.phaseThree ? 'Два сгустка — выбирайте безопасный маршрут' : 'Огненный сгусток забирает тепло — обходите его', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '22px',
         color: '#ffffff',
@@ -321,11 +338,13 @@ export class GameScene extends Phaser.Scene {
         this.collected >= GAME_SETTINGS.phaseTwoProgressThreshold
       ) {
         this.phaseTwo = true;
+        this.addHazard();
         this.showPhaseTwoAnnouncement();
       }
 
       if (!this.phaseThree && this.collected >= GAME_SETTINGS.phaseThreeProgressThreshold) {
         this.phaseThree = true;
+        this.addHazard();
         this.showPhaseTwoAnnouncement();
       }
       if (this.collected >= GAME_SETTINGS.ingredientsNeeded) {
@@ -340,6 +359,11 @@ export class GameScene extends Phaser.Scene {
       this.spawnIngredient();
     }
 
+  }
+
+  private addHazard(): void {
+    const hazard = this.add.circle(470, 255, 22, 0xc2410c).setStrokeStyle(3, 0xfed7aa);
+    this.hazards.push(hazard);
   }
 
   private spawnIngredient(): void {
@@ -411,10 +435,11 @@ export class GameScene extends Phaser.Scene {
       this.add.text(
         width / 2,
         height / 2 - 42,
-        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nСтрелки / WASD — движение · P / Esc — пауза\nВозвращайтесь к фиолетовому котлу за теплом. Сбор занимает около 12 минут.`,
+        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nСтрелки / WASD — движение · P / Esc — пауза\nВозвращайтесь к фиолетовому котлу за теплом. Сбор занимает около 12 минут. Во второй фазе избегайте огненных сгустков.`,
         {
           fontFamily: 'system-ui, sans-serif',
-          fontSize: '20px',
+          fontSize: '18px',
+          wordWrap: { width: 820 },
           color: '#e2e8f0',
           align: 'center',
           lineSpacing: 8,
@@ -448,8 +473,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private endGame(won: boolean): void {
+    if (this.gameOver) return;
     this.gameOver = true;
-    this.tweens.killAll();
+    this.tweens.getTweens().forEach((tween) => tween.complete());
+    this.player.clearTint().setAlpha(1);
     this.heatWarningTween?.stop();
     this.heatWarningTween = null;
     this.heatBar.setAlpha(1);
