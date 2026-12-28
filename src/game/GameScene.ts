@@ -25,6 +25,9 @@ export class GameScene extends Phaser.Scene {
   private heat: number = GAME_SETTINGS.heatMax;
   private collected = 0;
   private phaseTwo = false;
+  private elapsed = 0;
+  private spawnElapsed = 0;
+  private phaseThree = false;
   private paused = false;
   private started = false;
   private gameOver = false;
@@ -42,6 +45,10 @@ export class GameScene extends Phaser.Scene {
     this.heat = GAME_SETTINGS.heatMax;
     this.collected = 0;
     this.phaseTwo = false;
+    this.phaseThree = false;
+    this.elapsed = 0;
+    this.spawnElapsed = 0;
+    this.pauseOverlay = null;
     this.paused = false;
     this.started = false;
     this.gameOver = false;
@@ -80,9 +87,9 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0);
 
-    this.cauldron = this.add.circle(width - 90, 52, 24, 0x7c3aed);
+    this.cauldron = this.add.circle(width - 90, 170, 32, 0x7c3aed);
     this.add
-      .text(width - 90, 52, 'КОТЁЛ', {
+      .text(width - 90, 170, 'КОТЁЛ', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '12px',
         color: '#ffffff',
@@ -162,7 +169,9 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.paused) return;
 
-    const seconds = delta / 1000;
+    const seconds = Math.min(delta, 100) / 1000;
+    this.elapsed += seconds;
+    this.spawnElapsed += seconds;
 
     let dx = 0;
     let dy = 0;
@@ -174,7 +183,9 @@ export class GameScene extends Phaser.Scene {
 
     if (dx !== 0 || dy !== 0) {
       const length = Math.hypot(dx, dy);
-      const speed = this.phaseTwo
+      const speed = this.phaseThree
+        ? GAME_SETTINGS.phaseThreePlayerSpeed
+        : this.phaseTwo
         ? GAME_SETTINGS.phaseTwoPlayerSpeed
         : GAME_SETTINGS.playerSpeed;
       this.player.x += (dx / length) * speed * seconds;
@@ -182,21 +193,28 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.keepPlayerOnScreen();
-    const heatDrain = this.phaseTwo
+    const heatDrain = this.phaseThree
+      ? GAME_SETTINGS.phaseThreeHeatDrainPerSecond
+      : this.phaseTwo
       ? GAME_SETTINGS.phaseTwoHeatDrainPerSecond
       : GAME_SETTINGS.phaseOneHeatDrainPerSecond;
     const heatLoss = heatDrain * seconds;
     this.heat = Math.max(0, this.heat - heatLoss);
-    this.updateHud();
+    if (Phaser.Math.Distance.Between(this.player.x, this.player.y, this.cauldron.x, this.cauldron.y) < 70) {
+      this.heat = Math.min(GAME_SETTINGS.heatMax, this.heat + GAME_SETTINGS.reheatPerSecond * seconds);
+    }
     this.checkIngredient();
+    this.updateHud();
 
     if (this.heat <= 0) this.endGame(false);
   }
 
   private togglePause(): void {
-    if (this.gameOver) return;
+    if (this.gameOver || !this.started) return;
 
     this.paused = !this.paused;
+    if (this.paused) this.tweens.pauseAll();
+    else this.tweens.resumeAll();
     if (this.paused) {
       const overlay = this.add.container(this.scale.width / 2, this.scale.height / 2).setDepth(10);
       overlay.add([
@@ -237,7 +255,7 @@ export class GameScene extends Phaser.Scene {
       .setAlpha(0)
       .setScale(0.7);
     announcement.add([
-      this.add.text(0, -12, 'ФАЗА 2', {
+      this.add.text(0, -12, this.phaseThree ? 'ФАЗА 3' : 'ФАЗА 2', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '48px',
         color: '#fbbf24',
@@ -245,7 +263,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 8,
         fontStyle: 'bold',
       }).setOrigin(0.5),
-      this.add.text(0, 34, 'Испытание', {
+      this.add.text(0, 34, this.phaseThree ? 'Последний сбор: берегите тепло' : 'Возвращайтесь к котлу за теплом', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '22px',
         color: '#ffffff',
@@ -266,13 +284,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   private keepPlayerOnScreen(): void {
-    const halfWidth = this.player.width / 2;
-    const halfHeight = this.player.height / 2;
+    const halfWidth = this.player.displayWidth / 2;
+    const halfHeight = this.player.displayHeight / 2;
     this.player.x = Phaser.Math.Clamp(this.player.x, halfWidth, this.scale.width - halfWidth);
     this.player.y = Phaser.Math.Clamp(
       this.player.y,
       110 + halfHeight,
-      this.scale.height - halfHeight,
+      this.scale.height - 210 - halfHeight,
     );
   }
 
@@ -288,7 +306,13 @@ export class GameScene extends Phaser.Scene {
 
       if (distance > 36) continue;
 
+      const x = ingredient.x;
+      const y = ingredient.y;
       ingredient.destroy();
+      const ring = this.add.circle(x, y, 18).setStrokeStyle(3, 0xbbf7d0);
+      const label = this.add.text(x, y - 25, '+1', { fontSize: '24px', color: '#bbf7d0' }).setOrigin(0.5);
+      this.tweens.add({ targets: ring, scale: 2, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
+      this.tweens.add({ targets: label, y: y - 65, alpha: 0, duration: 650, onComplete: () => label.destroy() });
       this.ingredients.splice(i, 1);
       this.collected += 1;
 
@@ -300,6 +324,10 @@ export class GameScene extends Phaser.Scene {
         this.showPhaseTwoAnnouncement();
       }
 
+      if (!this.phaseThree && this.collected >= GAME_SETTINGS.phaseThreeProgressThreshold) {
+        this.phaseThree = true;
+        this.showPhaseTwoAnnouncement();
+      }
       if (this.collected >= GAME_SETTINGS.ingredientsNeeded) {
         this.updateHud();
         this.endGame(true);
@@ -307,18 +335,18 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    while (this.ingredients.length < GAME_SETTINGS.ingredientsOnField) {
+    if (this.spawnElapsed >= GAME_SETTINGS.spawnIntervalSeconds && this.ingredients.length < GAME_SETTINGS.ingredientsOnField) {
+      this.spawnElapsed = 0;
       this.spawnIngredient();
     }
 
-    this.updateHud();
   }
 
   private spawnIngredient(): void {
     const margin = 80;
     const ingredient = this.add.circle(
       Phaser.Math.Between(margin, this.scale.width - margin),
-      Phaser.Math.Between(130, this.scale.height - margin),
+      Phaser.Math.Between(150, this.scale.height - 250),
       16,
       0x22c55e,
     );
@@ -327,18 +355,18 @@ export class GameScene extends Phaser.Scene {
 
   private updateHud(): void {
     this.phaseText.setText(
-      this.phaseTwo ? GAME_SETTINGS.phaseTwoName : GAME_SETTINGS.phaseOneName,
+      this.phaseThree ? GAME_SETTINGS.phaseThreeName : this.phaseTwo ? GAME_SETTINGS.phaseTwoName : GAME_SETTINGS.phaseOneName,
     );
     this.phaseText.setColor(this.phaseTwo ? '#fbbf24' : '#ffffff');
     this.phaseTimerText.setText(
-      this.phaseTwo
-        ? 'Фаза 2 началась'
+      this.phaseThree
+        ? 'Финальный сбор — приготовьте зелье'
+        : this.phaseTwo
+        ? `До фазы 3: ${this.collected} / ${GAME_SETTINGS.phaseThreeProgressThreshold}`
         : `До фазы 2: ${this.collected} / ${GAME_SETTINGS.phaseTwoProgressThreshold} ингредиентов`,
     );
     this.phaseDetailsText.setText(
-      this.phaseTwo
-        ? `Скорость: ${GAME_SETTINGS.phaseTwoPlayerSpeed} · котёл теряет ${GAME_SETTINGS.phaseTwoHeatDrainPerSecond}% тепла/с`
-        : `Скорость: ${GAME_SETTINGS.playerSpeed} · котёл теряет ${GAME_SETTINGS.phaseOneHeatDrainPerSecond}% тепла/с`,
+      `Время: ${Math.floor(this.elapsed / 60)}:${String(Math.floor(this.elapsed % 60)).padStart(2, '0')} · У котла восстанавливается тепло`,
     );
     this.progressText.setText(
       `★ Ингредиенты: ${this.collected} / ${GAME_SETTINGS.ingredientsNeeded}`,
@@ -383,7 +411,7 @@ export class GameScene extends Phaser.Scene {
       this.add.text(
         width / 2,
         height / 2 - 42,
-        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nСтрелки / WASD — движение · P / Esc — пауза`,
+        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nСтрелки / WASD — движение · P / Esc — пауза\nВозвращайтесь к фиолетовому котлу за теплом. Сбор занимает около 12 минут.`,
         {
           fontFamily: 'system-ui, sans-serif',
           fontSize: '20px',
@@ -400,6 +428,7 @@ export class GameScene extends Phaser.Scene {
       .setInteractive({ useHandCursor: true })
       .on('pointerdown', () => {
         this.started = true;
+        this.tweens.resumeAll();
         this.startOverlay.destroy(true);
       });
     const buttonBackground = this.add.rectangle(0, 0, 280, 76, 0x16a34a)
@@ -420,6 +449,7 @@ export class GameScene extends Phaser.Scene {
 
   private endGame(won: boolean): void {
     this.gameOver = true;
+    this.tweens.killAll();
     this.heatWarningTween?.stop();
     this.heatWarningTween = null;
     this.heatBar.setAlpha(1);
@@ -452,3 +482,4 @@ export class GameScene extends Phaser.Scene {
     button.on('pointerout', () => buttonBackground.setFillStyle(0x7c3aed));
   }
 }
+
