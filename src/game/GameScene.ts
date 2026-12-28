@@ -27,6 +27,9 @@ export class GameScene extends Phaser.Scene {
   private phaseTwo = false;
   private hazards: Phaser.GameObjects.Arc[] = [];
   private hitCooldown = 0;
+  private destination: { x: number; y: number } | null = null;
+  private marker!: Phaser.GameObjects.Arc;
+  private spawned = 0;
   private elapsed = 0;
   private spawnElapsed = 0;
   private phaseThree = false;
@@ -49,6 +52,8 @@ export class GameScene extends Phaser.Scene {
     this.phaseTwo = false;
     this.phaseThree = false;
     this.hazards = [];
+    this.destination = null;
+    this.spawned = 0;
     this.hitCooldown = 0;
     this.elapsed = 0;
     this.spawnElapsed = 0;
@@ -60,15 +65,39 @@ export class GameScene extends Phaser.Scene {
     this.heatWarningTween = null;
     this.ingredients = [];
 
+    this.drawClearing(width, height);
+
+    const aim = (pointer: Phaser.Input.Pointer) => {
+      if (!this.started || this.paused || this.gameOver || pointer.y < 115 || pointer.y > height - 210) return;
+      const x = Phaser.Math.Clamp(pointer.x, 32, width - 32);
+      const y = Phaser.Math.Clamp(pointer.y, 146, height - 246);
+      this.destination = { x, y };
+      this.marker.setPosition(x, y).setVisible(true);
+    };
+    this.marker = this.add.circle(0, 0, 10).setStrokeStyle(2, 0xfbe0a4).setVisible(false);
+    const drag = (pointer: Phaser.Input.Pointer) => {
+      if (pointer.isDown && this.destination) aim(pointer);
+    };
+    this.input.on('pointerdown', aim);
+    this.input.on('pointermove', drag);
+    const pause = () => this.togglePause();
+    const mobilePause = document.getElementById('touch-pause');
+    mobilePause?.addEventListener('click', pause);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.input.off('pointerdown', aim);
+      this.input.off('pointermove', drag);
+      mobilePause?.removeEventListener('click', pause);
+    });
+
     this.pauseButton = this.add
-      .container(24, 20)
+      .container(80, 46)
       .setDepth(1)
       .setSize(112, 40)
       .setInteractive({ useHandCursor: true })
       .on('pointerdown', () => this.togglePause());
     this.pauseButton.add([
-      this.add.rectangle(56, 20, 112, 40, 0x475569).setOrigin(0.5),
-      this.add.text(56, 20, 'ПАУЗА', {
+      this.add.rectangle(0, 0, 112, 40, 0x3c315d).setStrokeStyle(1, 0xbd9ada).setOrigin(0.5),
+      this.add.text(0, 0, 'ПАУЗА', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '16px',
         color: '#ffffff',
@@ -84,14 +113,17 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5, 0);
 
     this.add
-      .text(width / 2, 58, 'Стрелки / WASD — движение   P / Esc — пауза', {
+      .text(width / 2, 58, 'Стрелки, WASD или касание поля · P / Esc — пауза', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '17px',
         color: '#cbd5e1',
       })
       .setOrigin(0.5, 0);
 
-    this.cauldron = this.add.circle(width - 90, 170, 32, 0x7c3aed);
+    this.add.circle(width - 90, 170, 67, 0xae77ff, 0.13).setStrokeStyle(2, 0xae77ff, 0.5);
+    this.add.ellipse(width - 90, 187, 69, 35, 0x0b0917);
+    this.cauldron = this.add.circle(width - 90, 170, 31, 0x7347aa).setStrokeStyle(4, 0xe7beff);
+    this.add.ellipse(width - 90, 157, 48, 14, 0xe8a9ff, 0.85);
     this.add
       .text(width - 90, 170, 'КОТЁЛ', {
         fontFamily: 'system-ui, sans-serif',
@@ -100,7 +132,7 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    this.player = this.add.image(70, 150, 'witch').setDisplaySize(64, 72);
+    this.player = this.add.image(70, 150, 'witch').setDisplaySize(64, 72).setDepth(2);
     for (let i = 0; i < GAME_SETTINGS.ingredientsOnField; i += 1) {
       this.spawnIngredient();
     }
@@ -178,10 +210,10 @@ export class GameScene extends Phaser.Scene {
     this.spawnElapsed += seconds;
     this.hitCooldown = Math.max(0, this.hitCooldown - seconds);
     this.hazards.forEach((hazard, index) => {
-      hazard.x = 280 + index * 190 + Math.sin(this.elapsed * 0.7 + index) * 90;
-      hazard.y = 255 + Math.cos(this.elapsed * 0.9 + index) * 65;
+      hazard.x = 230 + index * 220 + Math.sin(this.elapsed * (this.phaseThree ? 1.15 : 0.7) + index * 2) * 90;
+      hazard.y = 255 + Math.cos(this.elapsed * 0.9 + index * 2) * 65;
       if (this.hitCooldown === 0 && Phaser.Math.Distance.Between(this.player.x, this.player.y, hazard.x, hazard.y) < 40) {
-        this.heat = Math.max(0, this.heat - GAME_SETTINGS.hazardHeatLoss);
+        this.heat = Math.max(0, this.heat - (this.phaseThree ? GAME_SETTINGS.finalHazardHeatLoss : GAME_SETTINGS.hazardHeatLoss));
         this.hitCooldown = GAME_SETTINGS.hitCooldownSeconds;
         this.player.setTint(0xff7777);
         this.tweens.add({ targets: this.player, alpha: 0.45, duration: 150, yoyo: true, repeat: 2,
@@ -197,6 +229,15 @@ export class GameScene extends Phaser.Scene {
     if (this.cursors.up.isDown || this.wasd.up.isDown) dy -= 1;
     if (this.cursors.down.isDown || this.wasd.down.isDown) dy += 1;
 
+    const keyboardMove = dx !== 0 || dy !== 0;
+    if (keyboardMove) {
+      this.destination = null;
+      this.marker.setVisible(false);
+    } else if (this.destination) {
+      dx = this.destination.x - this.player.x;
+      dy = this.destination.y - this.player.y;
+    }
+
     if (dx !== 0 || dy !== 0) {
       const length = Math.hypot(dx, dy);
       const speed = this.phaseThree
@@ -204,8 +245,13 @@ export class GameScene extends Phaser.Scene {
         : this.phaseTwo
         ? GAME_SETTINGS.phaseTwoPlayerSpeed
         : GAME_SETTINGS.playerSpeed;
-      this.player.x += (dx / length) * speed * seconds;
-      this.player.y += (dy / length) * speed * seconds;
+      const step = keyboardMove ? speed * seconds : Math.min(length, speed * seconds);
+      this.player.x += (dx / length) * step;
+      this.player.y += (dy / length) * step;
+      if (this.destination && step >= length) {
+        this.destination = null;
+        this.marker.setVisible(false);
+      }
     }
 
     this.keepPlayerOnScreen();
@@ -222,13 +268,20 @@ export class GameScene extends Phaser.Scene {
     this.checkIngredient();
     this.updateHud();
 
-    if (this.heat <= 0) this.endGame(false);
+    if (this.heat <= 0) {
+      this.endGame(false);
+    } else if (this.collected >= GAME_SETTINGS.ingredientsNeeded &&
+      Phaser.Math.Distance.Between(this.player.x, this.player.y, this.cauldron.x, this.cauldron.y) < 70) {
+      this.endGame(true);
+    }
   }
 
   private togglePause(): void {
     if (this.gameOver || !this.started) return;
 
     this.paused = !this.paused;
+    this.destination = null;
+    this.marker.setVisible(false);
     if (this.paused) this.tweens.pauseAll();
     else this.tweens.resumeAll();
     if (this.paused) {
@@ -280,7 +333,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 8,
         fontStyle: 'bold',
       }).setOrigin(0.5),
-      this.add.text(0, 34, this.phaseThree ? 'Два сгустка — выбирайте безопасный маршрут' : 'Огненный сгусток забирает тепло — обходите его', {
+      this.add.text(0, 34, this.phaseThree ? 'Три сгустка быстрее и опаснее. Вернитесь к котлу!' : 'Огненный сгусток забирает тепло — обходите его', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '22px',
         color: '#ffffff',
@@ -325,9 +378,11 @@ export class GameScene extends Phaser.Scene {
 
       const x = ingredient.x;
       const y = ingredient.y;
+      const ember = ingredient.getData('ember') === true;
       ingredient.destroy();
+      if (ember) this.heat = Math.min(GAME_SETTINGS.heatMax, this.heat + GAME_SETTINGS.emberHeat);
       const ring = this.add.circle(x, y, 18).setStrokeStyle(3, 0xbbf7d0);
-      const label = this.add.text(x, y - 25, '+1', { fontSize: '24px', color: '#bbf7d0' }).setOrigin(0.5);
+      const label = this.add.text(x, y - 25, ember ? '+1 · тепло' : '+1', { fontSize: '24px', color: '#bbf7d0' }).setOrigin(0.5);
       this.tweens.add({ targets: ring, scale: 2, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
       this.tweens.add({ targets: label, y: y - 65, alpha: 0, duration: 650, onComplete: () => label.destroy() });
       this.ingredients.splice(i, 1);
@@ -345,20 +400,37 @@ export class GameScene extends Phaser.Scene {
       if (!this.phaseThree && this.collected >= GAME_SETTINGS.phaseThreeProgressThreshold) {
         this.phaseThree = true;
         this.addHazard();
+        this.addHazard();
         this.showPhaseTwoAnnouncement();
-      }
-      if (this.collected >= GAME_SETTINGS.ingredientsNeeded) {
-        this.updateHud();
-        this.endGame(true);
-        return;
       }
     }
 
-    if (this.spawnElapsed >= GAME_SETTINGS.spawnIntervalSeconds && this.ingredients.length < GAME_SETTINGS.ingredientsOnField) {
+    if (this.collected + this.ingredients.length < GAME_SETTINGS.ingredientsNeeded &&
+      this.spawnElapsed >= GAME_SETTINGS.spawnIntervalSeconds && this.ingredients.length < GAME_SETTINGS.ingredientsOnField) {
       this.spawnElapsed = 0;
       this.spawnIngredient();
     }
 
+  }
+
+  private drawClearing(width: number, height: number): void {
+    const art = this.add.graphics();
+    art.fillGradientStyle(0x171329, 0x221735, 0x102923, 0x211c37);
+    art.fillRect(0, 0, width, height);
+    art.fillStyle(0x326052, 0.24);
+    art.fillEllipse(width / 2, 263, width - 62, 348);
+    art.lineStyle(2, 0x9bdbb7, 0.22);
+    art.strokeEllipse(width / 2, 263, width - 62, 348);
+    for (let index = 0; index < 64; index += 1) {
+      const x = 25 + (index * 197) % (width - 50);
+      const y = 124 + (index * 37) % 293;
+      art.fillStyle(index % 3 === 0 ? 0xe5ca80 : 0x86b990, 0.32);
+      art.fillCircle(x, y, 1 + index % 3);
+    }
+    art.fillStyle(0x151124, 0.94);
+    art.fillRoundedRect(14, height - 207, width - 28, 194, 18);
+    art.lineStyle(2, 0xb491cf, 0.5);
+    art.strokeRoundedRect(14, height - 207, width - 28, 194, 18);
   }
 
   private addHazard(): void {
@@ -368,12 +440,14 @@ export class GameScene extends Phaser.Scene {
 
   private spawnIngredient(): void {
     const margin = 80;
+    this.spawned += 1;
+    const ember = this.spawned % 9 === 0;
     const ingredient = this.add.circle(
       Phaser.Math.Between(margin, this.scale.width - margin),
       Phaser.Math.Between(150, this.scale.height - 250),
-      16,
-      0x22c55e,
-    );
+      15,
+      ember ? 0xf3b84b : 0x54d6a2,
+    ).setStrokeStyle(3, ember ? 0xffedb5 : 0xc3ffda).setData('ember', ember);
     this.ingredients.push(ingredient);
   }
 
@@ -384,7 +458,7 @@ export class GameScene extends Phaser.Scene {
     this.phaseText.setColor(this.phaseTwo ? '#fbbf24' : '#ffffff');
     this.phaseTimerText.setText(
       this.phaseThree
-        ? 'Финальный сбор — приготовьте зелье'
+        ? (this.collected >= GAME_SETTINGS.ingredientsNeeded ? 'Вернитесь к котлу, чтобы завершить зелье' : 'Финальный сбор · три огненных сгустка')
         : this.phaseTwo
         ? `До фазы 3: ${this.collected} / ${GAME_SETTINGS.phaseThreeProgressThreshold}`
         : `До фазы 2: ${this.collected} / ${GAME_SETTINGS.phaseTwoProgressThreshold} ингредиентов`,
@@ -435,7 +509,7 @@ export class GameScene extends Phaser.Scene {
       this.add.text(
         width / 2,
         height / 2 - 42,
-        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nСтрелки / WASD — движение · P / Esc — пауза\nВозвращайтесь к фиолетовому котлу за теплом. Сбор занимает около 12 минут. Во второй фазе избегайте огненных сгустков.`,
+        `Цель: соберите ${GAME_SETTINGS.ingredientsNeeded} ингредиентов, пока котёл не остыл.\nКоснитесь поля или используйте стрелки / WASD.\nЗолотые травы и котёл дают тепло. Собрав всё, вернитесь к котлу.`,
         {
           fontFamily: 'system-ui, sans-serif',
           fontSize: '18px',
@@ -480,6 +554,9 @@ export class GameScene extends Phaser.Scene {
     this.heatWarningTween?.stop();
     this.heatWarningTween = null;
     this.heatBar.setAlpha(1);
+    this.add.rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, 0x0e0a1c, 0.92).setDepth(4);
+    this.resultText.setDepth(5);
+    this.resultDetailsText.setDepth(5);
     this.resultText.setText(won ? 'Зелье готово!' : 'Котёл остыл!');
     this.resultText.setColor(won ? '#22c55e' : '#ef4444');
     this.resultDetailsText.setText(
